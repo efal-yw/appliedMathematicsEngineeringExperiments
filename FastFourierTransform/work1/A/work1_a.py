@@ -21,7 +21,7 @@ def xM(t, M):
     return a(0)/2 + sum
 
 
-Ms = [10, 10**3, 10**5]
+Ms = [10, 10**2, 10**5]
 
 import matplotlib.pyplot as plt
 
@@ -33,4 +33,4 @@ for M in Ms:
 
 plt.xlabel("t")
 plt.legend()
-plt.show()
+plt.savefig("work1_a.png")

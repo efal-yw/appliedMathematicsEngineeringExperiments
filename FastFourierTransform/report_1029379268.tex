@@ -1,0 +1,657 @@
+\documentclass{jarticle}
+\usepackage[dvipdfmx]{graphicx} % Required for inserting images (platex + dvipdfmx でPNGを読むため)
+\usepackage{amsmath} % For \tag command
+\usepackage{amssymb} % For \mathbb
+  \graphicspath{{figs/}} % 図は figs/workN/ から読む（Overleaf には figs フォルダごとアップロード）
+% 図のパネル: \panel{画像}{記号}  （1つの figure 環境に複数の図を (a)(b)... で並べる．第1章 1.2.5）
+\newcommand{\panel}[2]{%
+  \begin{minipage}[t]{0.48\linewidth}\centering
+    \includegraphics[width=\linewidth]{#1}\\ {\small (#2)}
+  \end{minipage}}
+\usepackage{enumitem}
+
+\usepackage{listings}
+\lstset{
+  basicstyle=\ttfamily\small, % 等幅・小さめの字
+  numbers=left,               % 左に行番号
+  frame=single,               % 枠で囲む
+  breaklines=true,            % 長い行を折り返す
+  columns=fullflexible,       % 日本語の字間が空きすぎないようにする
+  keepspaces=true,            % インデントを保つ
+  showstringspaces=false      % 文字列中の空白を「␣」で表示しない
+}
+\renewcommand{\lstlistingname}{コード} % キャプションの「Listing」を「コード」にする
+
+
+\begin{document}
+
+\begin{center}
+
+    {\huge  数理工学実験 高速フーリエ変換} \\[2cm]
+
+    \begin{large}
+    \begin{tabular}{ll}
+        {実験実施年月日：} & 2026年11月25日 \\
+        {実験実施場所：} &  工学部総合校舎数理計算機室\\
+        {レポート提出年月日：} & 2026年11月25日 \\[1cm]
+        学年・学生番号： & 工学部　2回生 \\
+                       & 1029379268 \\
+        氏名： & 脇田悠希
+    \end{tabular}
+    \end{large}
+
+\end{center}
+
+\newpage
+
+\section{はじめに}
+高速フーリエ変換（FFT）は，離散フーリエ変換（DFT）を少ない計算量で求めるアルゴリズムである．本実験では，Cooley と Tukey の形式の時間引き FFT を自分で実装し，その仕組みを理解するとともに，時系列データの解析に応用する．
+
+まず，フーリエ級数展開の収束の様子を調べ，不連続点で生じるギブズ現象を確かめる（問題1）．次に，自作の FFT を厳密解と比べて動作を確かめる（問題2）．続いて，自作の FFT を用いたパワースペクトル密度の推定により，標本化によって生じるエイリアシング（問題3）と，近い周波数の線スペクトルを識別するのに必要なデータ長と窓関数の関係（問題4）を調べる．最後に，選んだ窓関数を用いて，太陽黒点相対数（問題5）と海底堆積物の酸素同位体比（問題6）という実データの周期を推定する．
+
+\section{原理・方法}
+\subsection{フーリエ級数とギブズ現象}
+周期 $T$ の実数値関数 $x(t)$ を，周波数 $k/T$（$k=0,1,2,\dots$）の三角関数の和で近似する．$M$ 次までの和を
+\begin{equation}
+  x_M(t) = \frac{a_0}{2} + \sum_{k=1}^{M}\left[a_k\cos\!\left(\frac{2\pi k}{T}t\right) + b_k\sin\!\left(\frac{2\pi k}{T}t\right)\right]
+  \label{eq:xM}
+\end{equation}
+とおく．三角関数の直交性を用いると，係数（$k$ 次のフーリエ係数）は
+\begin{equation}
+  a_k = \frac{2}{T}\int_{-T/2}^{T/2} x(t)\cos\!\left(\frac{2\pi k}{T}t\right)dt,\qquad
+  b_k = \frac{2}{T}\int_{-T/2}^{T/2} x(t)\sin\!\left(\frac{2\pi k}{T}t\right)dt
+  \label{eq:coef}
+\end{equation}
+と決まる．被積分関数は周期 $T$ をもつので，積分区間は長さ $T$ の任意の区間に取り替えてよい．
+
+$M\to\infty$ で $x_M(t)$ が $x(t)$ に近づくかどうかは，$x(t)$ の性質による．$x(t)$ と $x'(t)$ が区分的に連続であれば，$x_M(t)$ は $x(t)$ の連続点では $x(t)$ に，不連続点 $t_0$ では左右の極限の平均 $\{x(t_0-0)+x(t_0+0)\}/2$ に収束する．ただし，不連続点の近くには，$M$ を大きくしても消えないはみ出しが残る．これをギブズ現象という．不連続点での飛びを $a = x(t_0+0)-x(t_0-0)$ とすると，十分大きな $M$ に対して，はみ出しの大きさは不連続点の両側で約 $0.08949\,|a|$ になる．一方，$x(t)$ がリプシッツ連続であれば，$x_M(t)$ は $x(t)$ に一様収束する．
+
+\subsection{離散フーリエ変換}
+標本化周期 $\tau$ で標本化したデータ $x_n = x(n\tau)$（$n=0,1,\dots,N-1$）に対し，離散フーリエ変換（DFT）とその逆変換を
+\begin{equation}
+  X_k = \sum_{n=0}^{N-1} x_n e^{-i\frac{2\pi kn}{N}},\qquad
+  x_n = \frac{1}{N}\sum_{k=0}^{N-1} X_k e^{i\frac{2\pi kn}{N}}
+  \label{eq:dft}
+\end{equation}
+と定義する．$X_k$ は離散周波数 $f_k = k/(N\tau)$ の成分に対応し，周波数の刻みは $\Delta f = 1/(N\tau)$ である．定義から $X_{k+N}=X_k$，$x_{n+N}=x_n$ が成り立つので，DFT はデータ $\{x_n\}$ を周期 $N$ で繰り返した数列とみなして変換していることになる．
+
+\subsection{標本化定理とエイリアシング}
+DFT の係数 $X_k$ は周波数について周期 $1/\tau$ をもつ．このため，$|f| > f_c$ の成分は，$f_c$ を軸として折り返された周波数に現れる．ここで
+\begin{equation}
+  f_c = \frac{1}{2\tau}
+  \label{eq:nyq}
+\end{equation}
+はナイキスト周波数である．具体的には，周波数 $f$（$0<f<1/\tau$）の成分は $0\le f'\le f_c$ の範囲では
+\begin{equation}
+  f' = \begin{cases} f, & f \le f_c,\\ 1/\tau - f, & f_c < f < 1/\tau \end{cases}
+  \label{eq:alias}
+\end{equation}
+に現れる．これをエイリアシングという．原信号が $f_c$ より高い周波数の成分を含まなければエイリアシングは起こらない（標本化定理）．
+
+\subsection{高速フーリエ変換}
+$W_N = e^{-2\pi i/N}$ とおくと，DFT は $X_k = \sum_{n} x_n W_N^{kn}$ と書ける．これをそのまま計算すると，複素数の乗算が $N^2$ 回程度必要になる．
+
+$N$ が偶数のとき，和を偶数番目と奇数番目のデータに分けると，$W_N^{2} = W_{N/2}$ より
+\begin{equation}
+  X_k = \sum_{m=0}^{N/2-1} x_{2m} W_{N/2}^{mk} + W_N^k \sum_{m=0}^{N/2-1} x_{2m+1} W_{N/2}^{mk} = X^{(0)}_k + W_N^k X^{(1)}_k
+  \label{eq:split}
+\end{equation}
+となる．$X^{(0)}_k$，$X^{(1)}_k$ は長さ $N/2$ の DFT で，$k$ について周期 $N/2$ をもつ．$N=2^K$ ならこの分解を長さ 1 の DFT（データそのもの）まで繰り返せる．このとき，長さ 1 まで分解したときの並び順は，データの添字 $n$ を $K$ 桁の 2 進数で表してビット列を反転した順になる．
+
+時間引き FFT は，この分解を逆にたどる．
+\begin{description}
+  \item[Step 0:] 各 $n$ について，$n$ を $K$ 桁の 2 進数で表したビット列を反転した番地に $x_n$ を入れる（実数データでも複素数の配列にする）．
+  \item[Step $k$ ($k=1,\dots,K$):] 長さ $2^{k-1}$ の DFT の組から，長さ $L=2^k$ の DFT を作る．各群の中で $0\le g<2^{k-1}$ について
+  \begin{equation}
+    X_g \leftarrow X_g + W_{L}^{g}X_{g+L/2},\qquad X_{g+L/2} \leftarrow X_g - W_{L}^{g}X_{g+L/2}
+    \label{eq:butterfly}
+  \end{equation}
+  とする（右辺は更新前の値）．これをバタフライ演算と呼ぶ．
+  \item[終了:] Step $K$ が終わると長さ $N$ の DFT $\{X_k\}_{k=0}^{N-1}$ が得られる．
+\end{description}
+各 Step で $N/2$ 回のバタフライ演算を行い，Step は $K=\log_2 N$ 回なので，乗算回数は $(N/2)\log_2 N$ 程度になる．
+
+\subsection{パワースペクトル密度と窓関数}
+実数データに対して，正と負の周波数の成分をまとめ，
+\begin{equation}
+  S_k = \begin{cases}
+    |X_0|^2/W_{ss}, & k=0,\\
+    \left(|X_k|^2 + |X_{N-k}|^2\right)/W_{ss}, & 1\le k\le N/2-1,\\
+    |X_{N/2}|^2/W_{ss}, & k=N/2
+  \end{cases},\qquad
+  W_{ss} = N\sum_{n=0}^{N-1} w_n^2
+  \label{eq:psd}
+\end{equation}
+を周波数 $f_k$（$0\le k\le N/2$）におけるパワースペクトル密度の推定値とする．ここで $X_k$ は，窓関数 $w_n$ を掛けたデータ $w_n x_n$ の DFT である．$W_{ss}$ で割ることで，窓関数を掛けたことによる平均パワーの減少を補正している．矩形窓（$w_n=1$）では $W_{ss}=N^2$ となり，このときの $S_k$ をピリオドグラムと呼ぶ．矩形窓のとき，パーセバルの定理より $\sum_{k=0}^{N/2} S_k = \frac{1}{N}\sum_{n} x_n^2$ が成り立つ．
+
+データを有限の長さで切り出すと，一つの周波数の成分のパワーが周りの周波数にも広がる．広がりの中心の山をメインローブ，その外側の小さな山をサイドローブという．メインローブが狭いほど近い周波数を区別しやすく，サイドローブが小さいほど他の周波数へのパワーの漏れが小さい．本実験では，矩形窓のほかに次の 2 つを用いた．
+\begin{align}
+  \text{Parzen 窓：}\quad & w_n = 1 - \left|\frac{n - \frac{1}{2}(N-1)}{\frac{1}{2}(N+1)}\right| \label{eq:parzen}\\
+  \text{Hann 窓：}\quad & w_n = \frac{1}{2}\left[1 - \cos\left(\frac{2\pi n}{N-1}\right)\right] \label{eq:hann}
+\end{align}
+
+\section{実験方法}
+
+\subsection{実験環境}
+計算にはPython 3.13.14とNumPy 2.5.3を用いた．図はmatplotlibで作成した．計算機は次のとおりである．
+\begin{itemize}
+    \item OS：Windows 11 Home（バージョン 25H2）
+    \item CPU：Intel Core Ultra 5 125U
+    \item メモリ：16 GB
+\end{itemize}
+
+\subsection{計算方法の共通事項}
+FFT には，問題2で実装した時間引き FFT（式 (\ref{eq:butterfly})）を用い，問題3〜6ではその関数を各プログラムにコピーして使った．NumPy の FFT 関数は，自作 FFT の結果の確認にだけ用いた．パワースペクトル密度は式 (\ref{eq:psd}) で求め，横軸の周波数は $f_k = k/(N\tau)$ とした．
+
+\section{結果}
+\section*{問題1（ギブズ現象）}
+次の 2 つの周期関数について、以下の問いに答えよ．
+\[
+  \begin{aligned}
+    &\text{A:}\quad x(t) = t - [t],\\
+    &\text{B:}\quad x(t) = \left| \cos\!\left( \frac{\pi}{2} t \right) \right| .
+  \end{aligned}
+\]
+ただし、$[t]$ はガウス記号であり、$n$ を整数として $t$ が $n \le t < n+1$ を満たすとき、$[t] = n$ とする．
+\begin{enumerate}[label=(\alph*)]
+  \item 上の A、B の周期関数をフーリエ級数展開するときの $k$ 次のフーリエ係数 $a_k$ および $b_k$
+  \[
+    a_k = \frac{2}{T} \int_{-T/2}^{T/2} x(t) \cos\!\left( \frac{2\pi k}{T} t \right) dt, \qquad
+    b_k = \frac{2}{T} \int_{-T/2}^{T/2} x(t) \sin\!\left( \frac{2\pi k}{T} t \right) dt
+  \]
+  を求めよ．ただし、$T$ は $x(t)$ の基本周期である．
+
+  \textbf{A：} 基本周期は $T=1$ である．被積分関数は周期 1 なので積分区間を $[0,1)$ に取り替えると，この区間では $x(t)=t$ である．したがって
+  \[
+    a_0 = 2\int_0^1 t\,dt = 1,
+  \]
+  $k\ge1$ では部分積分により
+  \[
+    a_k = 2\int_0^1 t\cos(2\pi kt)\,dt = 2\left[\frac{t\sin(2\pi kt)}{2\pi k}\right]_0^1 - \frac{1}{\pi k}\int_0^1 \sin(2\pi kt)\,dt = 0,
+  \]
+  \[
+    b_k = 2\int_0^1 t\sin(2\pi kt)\,dt = 2\left[-\frac{t\cos(2\pi kt)}{2\pi k}\right]_0^1 + \frac{1}{\pi k}\int_0^1 \cos(2\pi kt)\,dt = -\frac{1}{\pi k}.
+  \]
+  よって $a_0=1$，$a_k = 0$，$b_k = -\dfrac{1}{\pi k}$（$k\ge1$）である．
+
+  \textbf{B：} $\cos(\pi t/2)$ の周期は 4 だが，絶対値をとると周期 $T=2$ になる．$x(t)$ は偶関数なので $b_k = 0$ である．$-1\le t\le1$ では $x(t) = \cos(\pi t/2)$ なので，積と和の公式を用いて
+  \[
+    a_k = \int_{-1}^{1}\cos\!\left(\frac{\pi}{2}t\right)\cos(\pi kt)\,dt
+        = \int_0^1\left[\cos\!\left(\pi\left(k+\tfrac{1}{2}\right)t\right) + \cos\!\left(\pi\left(k-\tfrac{1}{2}\right)t\right)\right]dt
+        = \frac{\sin\pi(k+\frac{1}{2})}{\pi(k+\frac{1}{2})} + \frac{\sin\pi(k-\frac{1}{2})}{\pi(k-\frac{1}{2})}.
+  \]
+  $\sin\pi(k+\frac{1}{2}) = (-1)^k$，$\sin\pi(k-\frac{1}{2}) = -(-1)^k$ より
+  \[
+    a_k = (-1)^{k}\frac{2}{\pi}\left(\frac{1}{2k+1} - \frac{1}{2k-1}\right) = (-1)^{k+1}\frac{4}{\pi(4k^2-1)}\quad(k\ge0),\qquad b_k = 0
+  \]
+  となる．特に $a_0 = 4/\pi$ である．
+
+  出力結果（式 (\ref{eq:coef}) の積分を区間 $[-T/2,T/2)$ を $2\times10^5$ 等分した和で近似した値．コード\ref{lst:w1b}）：\\
+  \texttt{0 1.2732395447089828 1.2732395447351628 0.0}\\
+  \texttt{1 0.42441318160456754 0.4244131815783876 0.0}\\
+  \texttt{2 -0.08488263634185744 -0.08488263631567752 0.0}\\
+  \texttt{3 0.03637827273289891 0.03637827270671894 0.0}\\
+  （左から $k$，数値積分による $a_k$，上の解析解，数値積分による $b_k$．）
+
+  理論値：\\ 上で求めた $a_k = (-1)^{k+1}4/\{\pi(4k^2-1)\}$，$b_k=0$
+
+  相対誤差：\\ $k=0$ から $3$ のいずれも $10^{-9}$ 以下である．A についても，同じ方法（コード\ref{lst:w1a}の関数 \texttt{a}，\texttt{b}）で求めた $b_1$ は $-0.3183098862$ であり，$-1/\pi$ と $10^{-10}$ の桁まで一致した．ただし A の $a_k$（$k\ge1$）は 0 ではなく $-5\times10^{-6}$ 程度になった．これは，不連続点 $t=0$ を含む区間を等間隔の和で近似したことによる誤差であり，刻み幅 $5\times10^{-6}$ と同じ大きさである．
+
+  \item それぞれについて、$M$ 次までのフーリエ級数展開
+  \[
+    x_M(t) = \frac{a_0}{2} + \sum_{k=1}^{M} \left[ a_k \cos\!\left( \frac{2\pi k}{T} t \right) + b_k \sin\!\left( \frac{2\pi k}{T} t \right) \right]
+  \]
+  を求め、$x(t)$ とともに図示せよ．$M$ については、$x_M(t)$ が $x(t)$ に近づく様子がわかるように、3 つの場合を適切に選べ．
+
+  (a) の係数を代入すると，
+  \[
+    \text{A：}\ x_M(t) = \frac{1}{2} - \sum_{k=1}^{M}\frac{\sin(2\pi kt)}{\pi k},\qquad
+    \text{B：}\ x_M(t) = \frac{2}{\pi} + \sum_{k=1}^{M}(-1)^{k+1}\frac{4}{\pi(4k^2-1)}\cos(\pi kt)
+  \]
+  となる．A を $M=10,\ 100,\ 10^5$ について図\ref{fig:work1a}に，B を $M=1,\ 3,\ 10$ について図\ref{fig:work1b}に示す．図の $x_M(t)$ は，(a) と同じ数値積分で求めた係数から計算した．A では，$M=10^5$ の曲線が $x(t)$ にほぼ重なるため，$x(t)$ の線は不連続点の付近以外ではその下に隠れている．
+
+  \begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.7\linewidth,bb=0 0 460.8 345.6]{FastFourierTransform/work1/A/work1_a.png}
+    \caption{問題1(b)：A の $x(t)=t-[t]$ と $x_M(t)$（$M=10,\ 100,\ 10^5$）．}
+    \label{fig:work1a}
+  \end{figure}
+  \begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.7\linewidth,bb=0 0 460.8 345.6]{FastFourierTransform/work1/B/work1_b.png}
+    \caption{問題1(b)：B の $x(t)=|\cos(\pi t/2)|$ と $x_M(t)$（$M=1,\ 3,\ 10$）．}
+    \label{fig:work1b}
+  \end{figure}
+\lstinputlisting[language=Python, caption={問題1(a)(b)：A のコード}, label=lst:w1a]{FastFourierTransform/work1/A/work1_a.py}
+\lstinputlisting[language=Python, caption={問題1(a)(b)：B のコード}, label=lst:w1b]{FastFourierTransform/work1/B/work1_b.py}
+
+  \item 上の A、B の周期関数について、$M$ を大きくしていったときの $x_M(t)$ の収束の仕方の違いを比較し、その相違点を述べよ．
+
+  収束の仕方を数値で比べるため，(b) の解析的な $x_M(t)$ を用いて，次の 2 つの量を $M=10,\ 10^2,\ 10^3,\ 10^4$ について求めた（コード\ref{lst:w1c}）．
+  \begin{itemize}
+    \item A：不連続点 $t=1$ の左側（$1-5/M\le t<1$）での $\max x_M(t) - 1$（左極限 $x(1-0)=1$ からのはみ出し）
+    \item B：1 周期 $-1\le t\le1$ での $\max|x_M(t)-x(t)|$（最大誤差）
+  \end{itemize}
+  結果を表\ref{tab:p1c}と図\ref{fig:work1c}に示す．
+
+  \begin{table}[htbp]
+    \centering
+    \caption{問題1(c)：A のはみ出しの大きさと B の最大誤差．}
+    \label{tab:p1c}
+    \begin{tabular}{r|c|c|c}
+      $M$ & A：$\max x_M(t)-1$ & B：$\max|x_M(t)-x(t)|$ & $2/\{\pi(2M+1)\}$ \\ \hline
+      $10$     & $4.33\times10^{-2}$ & $3.03\times10^{-2}$ & $3.03\times10^{-2}$ \\
+      $10^2$   & $8.45\times10^{-2}$ & $3.17\times10^{-3}$ & $3.17\times10^{-3}$ \\
+      $10^3$   & $8.90\times10^{-2}$ & $3.18\times10^{-4}$ & $3.18\times10^{-4}$ \\
+      $10^4$   & $8.94\times10^{-2}$ & $3.18\times10^{-5}$ & $3.18\times10^{-5}$
+    \end{tabular}
+  \end{table}
+  \begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\linewidth,bb=0 0 720 288]{FastFourierTransform/work1/work1_c.png}
+    \caption{問題1(c)：左は A の不連続点 $t=1$ の左側での $x_M(t)$．横軸を $M(t-1)$ としている．点線は $1+0.0895$ を表す．右は表\ref{tab:p1c}の A と B の値（両対数）．}
+    \label{fig:work1c}
+  \end{figure}
+\lstinputlisting[language=Python, caption={問題1(c)のコード}, label=lst:w1c]{FastFourierTransform/work1/work1_c.py}
+
+  相違点は次のとおりである．
+  \begin{itemize}
+    \item A は整数 $t$ で飛び $|a|=1$ の不連続点をもつ．不連続点から離れた点では $x_M(t)$ は $x(t)$ に近づくが，不連続点のすぐ左には $M$ を大きくしても約 $0.09$ のはみ出しが残る．はみ出しの大きさは $M$ とともに $0.0894$ に近づき，原理で述べた $0.08949\,|a|$ と一致した．図\ref{fig:work1c}左では，横軸を $M(t-1)$ にすると $M=100$ と $1000$ の曲線がほぼ重なる．つまり，$M$ を大きくするとはみ出す範囲の幅は $1/M$ に比例して狭くなるが，高さは変わらない．このため A の収束は一様収束ではない．また，不連続点 $t=1$ 自体では $x_M(1) = 1/2$ となり，左右の極限の平均に収束する．
+    \item B は連続で，不連続点をもたない．$t=\pm1$ では微分係数が飛ぶ（とがった点になる）が，$|x'(t)|\le\pi/2$ なのでリプシッツ連続である．$x_M(t)$ には A のようなはみ出しは現れず，最大誤差は $M$ に反比例して小さくなった．すなわち一様収束している．
+    \item 係数の減り方も異なる．A の $|b_k| = 1/(\pi k)$ は $1/k$ に比例して減るのに対し，B の $|a_k|$ は $1/k^2$ に比例して減る．このため B のほうが少ない $M$ でよく近似できる．実際，図\ref{fig:work1b}では $M=10$ で $x(t)$ とほとんど区別できないのに対し，図\ref{fig:work1a}の A では $M=100$ でも不連続点の付近に振動が残っている．
+  \end{itemize}
+\end{enumerate}
+
+\section*{問題2（動作テスト）}
+次のような時系列データ $\{x_n\}_{n=0}^{7}$：
+\[
+  x_0 = 1,\ x_1 = 1,\ x_2 = 1,\ x_3 = 1,\
+  x_4 = 0,\ x_5 = 0,\ x_6 = 0,\ x_7 = 0
+\]
+が与えられたとき、以下の問に答えよ．
+\begin{enumerate}[label=(\alph*)]
+  \item DFT［本文の式 (4.18)］の定義式に従ってフーリエ係数 $X_k$ を計算し、可能な限り厳密な形で求めよ．
+
+  $N=8$，$W_8 = e^{-i\pi/4}$ である．$x_0$ から $x_3$ だけが 1 なので，等比数列の和として
+  \[
+    X_k = \sum_{n=0}^{3} W_8^{kn} = \begin{cases} 4, & k=0,\\[2pt] \dfrac{1-W_8^{4k}}{1-W_8^{k}} = \dfrac{1-(-1)^k}{1-e^{-i\pi k/4}}, & k=1,\dots,7\end{cases}
+  \]
+  となる．$k$ が 0 でない偶数のとき分子が 0 なので $X_k=0$ である．$k$ が奇数のとき，$\theta=\pi k/4$ とおくと $1-e^{-i\theta} = 2i\sin(\theta/2)\,e^{-i\theta/2}$ より
+  \[
+    X_k = \frac{2}{2i\sin(\theta/2)\,e^{-i\theta/2}} = \frac{\cos(\theta/2)+i\sin(\theta/2)}{i\sin(\theta/2)} = 1 - i\cot\frac{\pi k}{8}
+  \]
+  となる．$\cot(\pi/8) = 1+\sqrt{2}$，$\cot(3\pi/8) = \sqrt{2}-1$ と，$\cot$ の性質 $\cot(\pi-\phi) = -\cot\phi$ を用いると，
+  \[
+    \begin{aligned}
+      &X_0 = 4,\quad X_1 = 1-(1+\sqrt{2})i,\quad X_2 = 0,\quad X_3 = 1-(\sqrt{2}-1)i,\\
+      &X_4 = 0,\quad X_5 = 1+(\sqrt{2}-1)i,\quad X_6 = 0,\quad X_7 = 1+(1+\sqrt{2})i
+    \end{aligned}
+  \]
+  である．$X_{8-k} = X_k^{*}$ が成り立っており，実数データの DFT の性質と合う．
+
+  \item FFT を用いてフーリエ係数 $X_k$ を数値的に求めよ．また、その結果 $(X_k^{\mathrm{FFT}})$ と (a) の結果 $(X_k^{\mathrm{exact}})$ との差から最大誤差
+  \[
+    \max_k \left| X_k^{\mathrm{FFT}} - X_k^{\mathrm{exact}} \right|
+  \]
+  を評価し、誤差の大きさを $10^{-K}$ のオーダー\footnote{最大の誤差が $x \times 10^{-K}$、$1 \le |x| < 10$、$K$ は整数、であることを意味する．}で表せ．さらに、誤差の原因について述べよ．
+
+  原理で述べた時間引き FFT を実装し（コード\ref{lst:w2}），$X_k^{\mathrm{exact}}$ は (a) の式 $(1-(-1)^k)/(1-e^{-i\pi k/4})$（$k=0$ は 4）を倍精度で計算した．
+
+  出力結果：\\
+  \texttt{X\_ffts: [4.+0.j 1.-2.41421356j 0.+0.j 1.-0.41421356j}\\
+  \texttt{0.+0.j 1.+0.41421356j 0.+0.j 1.+2.41421356j]}\\
+  \texttt{最大誤差 = 9.486e-16}
+
+  理論値：\\ (a) の $X_k$（$1+\sqrt{2} = 2.41421356\ldots$，$\sqrt{2}-1 = 0.41421356\ldots$）
+
+  最大誤差：\\ $9.49\times10^{-16}$，すなわち $10^{-16}$ のオーダー（$K=16$）である．
+\lstinputlisting[language=Python, caption={問題2のコード}, label=lst:w2]{FastFourierTransform/work2/work2_b.py}
+
+  誤差の原因は，倍精度浮動小数点数の丸め誤差である．倍精度の計算機イプシロンは $2^{-52}\approx2.2\times10^{-16}$ であり，得られた誤差はその数倍の大きさである．丸め誤差が生じる箇所として，次の 2 つが考えられる．
+  \begin{itemize}
+    \item FFT の回転因子 $W_L^g = e^{-2\pi ig/L}$ の計算．$\pi$ も $\cos(\pi/4) = \sqrt{2}/2$ なども有限の桁でしか表せないので，回転因子そのものに丸め誤差が入る．さらに，バタフライ演算の積と和のたびに丸め誤差が加わる．
+    \item 比較に用いた $X_k^{\mathrm{exact}}$ の計算．(a) の式も浮動小数点数で計算したので，比較の基準自体にも丸め誤差が含まれる．実際，$\sqrt{2}$ を用いた (a) の最終的な形で $X_k^{\mathrm{exact}}$ を計算すると，FFT との最大誤差は $3.3\times10^{-16}$ に下がった．最大誤差 $9.49\times10^{-16}$ のうちかなりの部分は基準側の誤差である．
+  \end{itemize}
+  なお，$k$ が偶数の成分では誤差は 0 であった．これらの成分の計算には，$1$ や $-i$ のように誤差なく表せる回転因子しか効かないためと考えられる．
+\end{enumerate}
+
+\section*{問題3（標本化定理とエイリアシング）}
+次の信号
+\begin{equation}
+  x(t) = \frac{1}{2} \cos(\pi f_s t) + \frac{1}{4} \sin(2\pi f_s t) + \frac{1}{6} \cos\!\left(2\sqrt{3}\,\pi f_s t\right)
+  \tag{P3}
+\end{equation}
+を考えよう．この信号を標本化周期 $\tau = 1/f$ の離散時刻 $t = n\tau$ $(n = 0, 1, \dots, N-1)$ で標本化する．
+
+$f = 10$、$N = 256$ として、(i) $f_s = f/10$、(ii) $f_s = f/\sqrt{14}$、(iii) $f_s = f/\sqrt{10}$ のそれぞれの場合について、標本化された時系列データ $\{x(n\tau)\}_{n=0}^{N-1}$ からピリオドグラムによりパワースペクトル密度を推定し、図示せよ．また、それぞれの場合について、信号 $x(t)$ のパワースペクトル密度と比較し、エイリアシングによって生じる違いについて説明せよ．
+
+\medskip
+$\tau = 0.1$ なので，ナイキスト周波数は $f_c = 1/(2\tau) = 5$，周波数の刻みは $\Delta f = 1/(N\tau) = 0.0390625$ である．$x(t)$ は周波数 $f_s/2$，$f_s$，$\sqrt{3}f_s$ の 3 つの正弦波の和なので，$x(t)$ のパワースペクトル密度は，これらの周波数にある線スペクトルである．振幅 $A$ の正弦波の平均パワーは $A^2/2$ なので，各線スペクトルのパワーは $0.125$，$0.03125$，$0.01389$（合計 $0.1701$）である．問題2の FFT を用い，矩形窓の式 (\ref{eq:psd})（$W_{ss}=N^2$）でピリオドグラムを求めた（コード\ref{lst:w3}）．結果を図\ref{fig:work3}に示す．
+
+出力結果：\\
+\texttt{(i) fs = f/10 = 1.0000}\\
+\texttt{\ \ 周波数 0.5000 → 現れる位置 0.5000, パワー 0.12500}\\
+\texttt{\ \ 周波数 1.0000 → 現れる位置 1.0000, パワー 0.03125}\\
+\texttt{\ \ 周波数 1.7321 → 現れる位置 1.7321, パワー 0.01389}\\
+\texttt{\ \ ΣS\_k = 0.17208, (1/N)Σx\_n\^{}2 = 0.17208}\\
+\texttt{(ii) fs = f/√14 = 2.6726}\\
+\texttt{\ \ 周波数 1.3363 → 現れる位置 1.3363, パワー 0.12500}\\
+\texttt{\ \ 周波数 2.6726 → 現れる位置 2.6726, パワー 0.03125}\\
+\texttt{\ \ 周波数 4.6291 → 現れる位置 4.6291, パワー 0.01389}\\
+\texttt{\ \ ΣS\_k = 0.17175, (1/N)Σx\_n\^{}2 = 0.17175}\\
+\texttt{(iii) fs = f/√10 = 3.1623}\\
+\texttt{\ \ 周波数 1.5811 → 現れる位置 1.5811, パワー 0.12500}\\
+\texttt{\ \ 周波数 3.1623 → 現れる位置 3.1623, パワー 0.03125}\\
+\texttt{\ \ 周波数 5.4772 → 現れる位置 4.5228, パワー 0.01389}\\
+\texttt{\ \ ΣS\_k = 0.17123, (1/N)Σx\_n\^{}2 = 0.17123}\\
+（「現れる位置」は式 (\ref{eq:alias}) で計算した折り返し後の周波数．）
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.7\linewidth,bb=0 0 504 648]{FastFourierTransform/work3/work3.png}
+  \caption{問題3：ピリオドグラム（青）と $x(t)$ のパワースペクトル密度（赤の破線，線スペクトルの位置とパワー）．灰色の縦線はナイキスト周波数 $f_c=5$．}
+  \label{fig:work3}
+\end{figure}
+\lstinputlisting[language=Python, caption={問題3のコード}, label=lst:w3]{FastFourierTransform/work3/work3.py}
+
+各場合の比較は次のとおりである．
+\begin{description}
+  \item[(i) $f_s = 1$：] 3 つの周波数 $0.5$，$1$，$1.732$ はすべて $f_c=5$ より十分低い．ピリオドグラムのピークは $x(t)$ の線スペクトルと同じ位置に現れ，エイリアシングは起きていない．
+  \item[(ii) $f_s = 2.673$：] 最も高い成分の周波数は $\sqrt{3}f_s = f\sqrt{3/14} = 4.629$ で，$f_c$ に近いがまだ下回っている．このため 3 つのピークはすべて正しい位置に現れ，エイリアシングは起きていない．
+  \item[(iii) $f_s = 3.162$：] $\sqrt{3}f_s = f\sqrt{3/10} = 5.477$ は $f_c=5$ を超えている．この成分は式 (\ref{eq:alias}) により $10 - 5.477 = 4.523$ に折り返され，図\ref{fig:work3}(iii) でも本来の位置 $5.477$（赤の破線）ではなく $4.52$ 付近にピークが現れた．標本化されたデータだけからは，このピークが周波数 $4.523$ の成分なのか $5.477$ の成分の折り返しなのかを区別できない．これがエイリアシングによる違いである．他の 2 成分（$1.581$，$3.162$）は $f_c$ 以下なので正しい位置に現れた．
+\end{description}
+どの場合も，ピリオドグラムの総和 $\sum_k S_k$ はデータの平均 2 乗 $\frac{1}{N}\sum_n x_n^2$ と一致し（パーセバルの定理），線スペクトルのパワーの合計 $0.1701$ にも近い値であった．エイリアシングはパワーの位置を変えるが，パワーの総量は変えない．
+
+\section*{問題4（近い周波数の線スペクトルの識別）}
+二つの近い周波数の正弦波からなる信号：
+\begin{equation}
+  x(t) = \sin\left[ 2\pi (f - \delta) t \right] + \sin\left[ 2\pi (f + \delta) t \right]
+  \tag{P4}
+\end{equation}
+$(0 < \delta \ll f)$ があり、これを標本化周期 $\tau = \dfrac{1}{5f}$ の離散時刻 $t = n\tau$ $(n = 0, 1, \dots, N-1)$ で標本化したものを考える．以下の問に答えよ．
+
+\begin{table}[htbp]
+  \centering
+  \caption{$\delta$ および窓関数の組み合わせに対する二つの線スペクトルを識別できる最小データ長 $N_c$．}
+  \label{tab:p4}
+  \begin{tabular}{l|c|c|c}
+               & $\delta = 0.2$ & $\delta = 0.1$ & $\delta = 0.05$ \\ \hline
+    矩形窓     & 256            & 512            & 1024            \\
+    Parzen 窓  & 512            & 1024           & 2048            \\
+    Hann 窓    & 512            & 1024           & 2048
+  \end{tabular}
+\end{table}
+
+\begin{enumerate}[label=(\alph*)]
+  \item 周波数が近い２つの正弦波がある場合、うなりと呼ばれる包絡線がゆっくり変動する振動が生じる．式 (P4) の場合に、式を変形して、うなりの周波数（振幅が最大になる間隔に対応する周波数）を求めよ．
+
+  和積の公式 $\sin\alpha + \sin\beta = 2\sin\frac{\alpha+\beta}{2}\cos\frac{\alpha-\beta}{2}$ より
+  \[
+    x(t) = 2\cos(2\pi\delta t)\,\sin(2\pi ft)
+  \]
+  となる．これは周波数 $f$ の振動の振幅が $2|\cos(2\pi\delta t)|$ でゆっくり変わるものとみなせる．包絡線 $2|\cos(2\pi\delta t)|$ が最大になるのは $t = m/(2\delta)$（$m$ は整数）であり，その間隔は $1/(2\delta)$ である．したがって，うなりの周波数は
+  \[
+    f_{\mathrm{beat}} = 2\delta
+  \]
+  である．これは 2 つの周波数の差 $(f+\delta)-(f-\delta)$ に等しい．$f=10$，$\delta=0.2$ の $x(t)$ と包絡線を図\ref{fig:work4a}に示す．包絡線は間隔 $1/(2\delta)=2.5$ で最大になっている．
+
+  \begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\linewidth,bb=0 0 648 216]{FastFourierTransform/work4/fig4a.png}
+    \caption{問題4(a)：$f=10$，$\delta=0.2$ の $x(t)$（青）と包絡線 $\pm2\cos(2\pi\delta t)$（赤の破線）．}
+    \label{fig:work4a}
+  \end{figure}
+
+  \item $f = 10$ として、(I) $\delta = 0.2$、(II) $\delta = 0.1$、(III) $\delta = 0.05$、および、窓関数が (i) 矩形窓、(ii) Parzen 窓、(iii) Hann 窓の各々の組み合わせについて、データ長を $N = 256, 512, 1024, 2048, 4096, \dots$ と変えて標本化した時系列データ $\{x(n\tau)\}_{n=0}^{N-1}$ のパワースペクトル密度を計算せよ．二つの周波数 $f - \delta$ と $f + \delta$ に対応するピークを区別できると判断した最小のデータ長を $N_c$ とし、表~\ref{tab:p4} の各欄に $N_c$ を書き入れよ．また、$N_c$ を判断した根拠となるパワースペクトル密度の図を示せ．
+
+  $\tau = 1/50 = 0.02$ なので，$f_c = 25$，$\Delta f = 50/N$ である．窓関数は式 (\ref{eq:parzen})，(\ref{eq:hann}) を用い，パワースペクトル密度は式 (\ref{eq:psd}) で求めた（コード\ref{lst:w4}）．「ピークを区別できる」の判断基準は次のように決めた．
+  \begin{enumerate}[label=\arabic*.]
+    \item $f-\delta$ と $f+\delta$ のそれぞれから $\min(\Delta f,\ \delta)$ 以内に $S_k$ の極大があり，その 2 つが別の点である．
+    \item 2 つの極大の間の $S_k$ の最小値が，2 つの極大の小さいほうの半分以下である（谷の深さが $-3$ dB 以上）．
+  \end{enumerate}
+  $N=256$ から順に $N$ を 2 倍にしていき，初めて両方を満たした $N$ を $N_c$ とした．結果は表\ref{tab:p4}のとおりである．
+
+  出力結果（$N_c$）：\\
+  \texttt{rect [256, 512, 1024]}\\
+  \texttt{parzen [512, 1024, 2048]}\\
+  \texttt{hann [512, 1024, 2048]}\\
+  （左から $\delta = 0.2,\ 0.1,\ 0.05$．）
+
+  判断の根拠として，各 $\delta$ について $N=N_c/2$ と $N=N_c$ のパワースペクトル密度を図\ref{fig:work4b02}〜\ref{fig:work4b005}に示す．$N=N_c/2$ ではピークが 1 つにつながるか，谷が浅い．$N=N_c$ では $f\pm\delta$ に 2 つのピークが分かれ，間の谷の値は小さいほうのピークの $0.02$\%（$\delta=0.1$，Hann 窓）から $16$\%（$\delta=0.1$，矩形窓）であった．矩形窓の $\delta=0.2$ では，調べた最小の $N=256$ ですでに識別できた（$N=128$ ではピークが分かれなかった）．
+
+  \begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.95\linewidth,bb=0 0 648 576]{FastFourierTransform/work4/fig4b_delta0.2.png}
+    \caption{問題4(b)：$\delta=0.2$ のパワースペクトル密度．上から矩形窓，Parzen 窓，Hann 窓．左は $N=N_c/2$，右は $N=N_c$．赤の破線は $f\pm\delta$．}
+    \label{fig:work4b02}
+  \end{figure}
+  \begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.95\linewidth,bb=0 0 648 576]{FastFourierTransform/work4/fig4b_delta0.1.png}
+    \caption{問題4(b)：$\delta=0.1$ のパワースペクトル密度（並びは図\ref{fig:work4b02}と同じ）．}
+    \label{fig:work4b01}
+  \end{figure}
+  \begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.95\linewidth,bb=0 0 648 576]{FastFourierTransform/work4/fig4b_delta0.05.png}
+    \caption{問題4(b)：$\delta=0.05$ のパワースペクトル密度（並びは図\ref{fig:work4b02}と同じ）．}
+    \label{fig:work4b005}
+  \end{figure}
+\lstinputlisting[language=Python, caption={問題4のコード}, label=lst:w4]{FastFourierTransform/work4/work4.py}
+
+  \item 前問の結果より $N_c$ と $\delta$ についてどの様な関係（たとえば、比例や反比例など）が予想されるか、解答せよ．
+
+  出力結果（$N_c\delta$）：\\
+  \texttt{rect [51.2, 51.2, 51.2]}\\
+  \texttt{parzen [102.4, 102.4, 102.4]}\\
+  \texttt{hann [102.4, 102.4, 102.4]}
+
+  どの窓関数でも $N_c\delta$ は一定であった（図\ref{fig:work4c}）．したがって，$N_c$ は $\delta$ に\textbf{反比例}すると予想される．
+  \[
+    N_c \approx \frac{51.2}{\delta}\ (\text{矩形窓}),\qquad N_c \approx \frac{102.4}{\delta}\ (\text{Parzen 窓，Hann 窓})
+  \]
+  この関係は周波数の刻み $\Delta f = 1/(N\tau)$ を使うと理解できる．2 つの線スペクトルの間隔は $2\delta$ であり，$N=N_c$ では $2\delta/\Delta f = 2\delta N_c\tau$ が矩形窓で $2.048$，Parzen 窓と Hann 窓で $4.096$ であった．つまり，間隔 $2\delta$ が $\Delta f$ の約 2 倍（矩形窓）または約 4 倍（Parzen 窓，Hann 窓）を超えると区別できる．$\Delta f$ は $1/N$ に比例するので，$N_c$ は $1/\delta$ に比例する．ただし，$N$ は 2 のべき乗しか調べていないので，比例定数は上の値より小さい可能性がある．
+
+  \begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.55\linewidth,bb=0 0 360 288]{FastFourierTransform/work4/fig4c.png}
+    \caption{問題4(c)：$N_c$ と $\delta$ の関係（両対数）．点線は $51.2/\delta$，破線は $102.4/\delta$．}
+    \label{fig:work4c}
+  \end{figure}
+
+  \item 問 (b) で取り扱った窓関数の中で、近接した周波数の線スペクトルを識別・推定するという目的に、最もかなっていたものはどれか（甲乙つけがたい場合は複数挙げよ）、（パワースペクトル密度などの）図や理由を付けて答えよ．（目的にかなう窓関数は標本化周期のとり方、窓の開始・終了時刻の取り方、「推定の正しさ」の基準などに依存して変わるので、この小問に関しては、正解を設定しない．目的は問題５と問題６で用いる窓関数を決定することである．）
+
+  \textbf{Hann 窓}を選んだ．比較のため，各窓関数のメインローブの半幅（中心から最初の零点まで）と最大のサイドローブの高さを求めた（$N=256$ の窓関数に 0 を足して長さ $64N$ にし，FFT した結果から求めた）．また，$\delta=0.1$，$N=4096$ について，ピークから離れた $f=9$ での $S_k$（漏れの大きさ）と $\sum_k S_k$ を求めた．
+
+  出力結果（左から，メインローブの半幅 [$\Delta f$ 単位]，最大サイドローブ [dB]，$f=9$ での $S_k$，$\sum_k S_k$）：\\
+  \texttt{rect 1.0 -13.263225225631203 5.3404238592402575e-06 1.0064063930038563}\\
+  \texttt{parzen 2.0 -26.522752943331493 1.230392576689263e-10 1.000817903992434}\\
+  \texttt{hann 2.015625 -31.468002704953932 5.002392316581198e-14 1.0000003765815695}
+
+  \begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.9\linewidth,bb=0 0 576 288]{FastFourierTransform/work4/fig4d.png}
+    \caption{問題4(d)：$\delta=0.1$，$N=4096$ のパワースペクトル密度（片対数）．}
+    \label{fig:work4d}
+  \end{figure}
+
+  理由は次のとおりである．
+  \begin{itemize}
+    \item 識別に必要なデータ長だけを見ると，矩形窓が最も短い（表\ref{tab:p4}）．これは矩形窓のメインローブが最も狭い（半幅 $\Delta f$．他の 2 つは $2\Delta f$）ためである．
+    \item しかし矩形窓はサイドローブが $-13$ dB と大きく，ピークから離れた周波数にもパワーが漏れる．図\ref{fig:work4d}では，矩形窓の $S_k$ は $f=9$ でも $5\times10^{-6}$ 程度あるのに対し，Hann 窓では $5\times10^{-14}$ と 8 桁小さい．実データのように多くの周波数成分が混ざる場合，漏れが大きいと弱いピークが強いピークの裾に埋もれてしまう．
+    \item 矩形窓では，ピークの高さが周波数と格子点 $f_k$ の位置関係で大きく変わる．例えば $\delta=0.2$，$N=256$ では，同じ振幅の 2 つの成分のピークの高さが $0.538$ と $0.339$ と大きく異なった．Hann 窓（$N=512$）では $0.281$ と $0.260$ で差が小さく，パワーの推定にも向いている．
+    \item Parzen 窓と Hann 窓の $N_c$ は同じであった．しかし Hann 窓のほうがサイドローブが低く（$-31.5$ dB と $-26.5$ dB），図\ref{fig:work4d}でも裾が速く減衰している．$\sum_k S_k$ も Hann 窓が理論値 1（振幅 1 の正弦波 2 つの平均パワー）に最も近かった．
+  \end{itemize}
+  以上より，近い周波数を識別し，さらにそれぞれの周波数とパワーを推定するには Hann 窓が最も適していると判断した．問題5と問題6では Hann 窓を用いる．
+\end{enumerate}
+
+\section*{問題5（太陽表面の黒点に関するデータの解析）}
+ウォルフ黒点相対数（Wolf number）は、太陽表面の黒点および黒点群の総量を数値化したものである．KLUMS 上の指定された場所（演習期間中に指定する．）からデータ（元のデータは SILSO のものを使用）をダウンロードして、下記の設問に答えよ．
+\begin{enumerate}[label=(\alph*)]
+  \item データ \texttt{SN\_y\_tot\_V2.0.txt} を用いて、横軸を時間（年）として、黒点相対数の時系列を図示せよ．
+
+  年平均データは 1700 年から 2020 年までの 321 点である．時系列を図\ref{fig:work5a}に示す．黒点相対数は，ほぼ一定の間隔で増減を繰り返している．極大の高さは周期ごとに大きく異なり，1800〜1830 年頃や 1900 年前後には極大が低い時期がある．
+
+  \begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\linewidth,bb=0 0 720 252]{FastFourierTransform/work5/work5_a.png}
+    \caption{問題5(a)：年平均黒点相対数の時系列（1700〜2020 年）．}
+    \label{fig:work5a}
+  \end{figure}
+
+  \item 月単位での観測データ \texttt{SN\_m\_tot\_V2.0.txt} を用いて、データの先頭から $2^K$ 個（$K$ は整数）のデータを取り出し、そのデータから黒点相対数の変動のパワースペクトル密度を求め、図示せよ．周波数の単位は 1/year とする．窓関数は、問題４ (d) で選んだものを用いよ．
+
+  月平均データは 1749 年 1 月から 2020 年 12 月までの 3264 点である．$2^K\le3264$ を満たす最大の $K=11$ をとり，先頭から $N=2^{11}=2048$ 点（1749 年 1 月〜1919 年 8 月，約 170.7 年分）を用いた．標本化周期は $\tau = 1/12$ year，周波数の刻みは $\Delta f = 12/2048 \approx 0.00586$ /year である．
+
+  黒点相対数は常に 0 以上で，平均値は約 77 と大きい．平均値を残すと $k=0$ に大きな直流成分が現れ，Hann 窓のメインローブを通じて $k=1$ に漏れ出す（考察を参照）．そこで，データから平均値を引いてから Hann 窓（式 (\ref{eq:hann})）を掛け，式 (\ref{eq:psd}) でパワースペクトル密度を求めた（コード\ref{lst:w5}）．結果を図\ref{fig:work5b}に示す．
+
+  \begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.85\linewidth,bb=0 0 576 504]{FastFourierTransform/work5/work5_b.png}
+    \caption{問題5(b)：月平均データ（$N=2048$，Hann 窓）のパワースペクトル密度．上は $0\le f\le1$ /year の線形表示，下はナイキスト周波数 6 /year までの片対数表示．赤丸は $f>0$ での最大．}
+    \label{fig:work5b}
+  \end{figure}
+
+  $f\approx0.09$ /year に鋭いピークがあり，$f\approx0.012$ /year にも 2 番目に大きいピークがある．$f\gtrsim0.2$ /year ではパワーが 2〜3 桁小さく，目立つピークはない．
+\lstinputlisting[language=Python, caption={問題5のコード}, label=lst:w5]{FastFourierTransform/work5/work5.py}
+
+  \item $f > 0$ の範囲でパワースペクトル密度が最大となる周波数から周期を求めよ．周期は年単位で表し、1 年未満は四捨五入せよ．
+
+  出力結果：\\
+  \texttt{N = 2048 , 1749.042 - 1919.623}\\
+  \texttt{k = 15 , f = 0.087890625 1/year, T = 11.377777777777778 year -> 11 year}\\
+  \texttt{df = 0.005859375 1/year, T(k-1) = 12.19047619047619 , T(k+1) = 10.666666666666666}
+
+  $f>0$ でパワースペクトル密度が最大になったのは $k=15$ で，
+  \[
+    f_{15} = \frac{15}{2048\times(1/12)} = 0.08789\ \text{/year},\qquad T = \frac{1}{f_{15}} = 11.38\ \text{year}
+  \]
+  である．1 年未満を四捨五入すると，\textbf{周期は約 11 年}である．ピーク付近の値を表\ref{tab:p5}に示す．
+
+  \begin{table}[htbp]
+    \centering
+    \caption{問題5(c)：最大ピーク付近のパワースペクトル密度．}
+    \label{tab:p5}
+    \begin{tabular}{c|c|c|c}
+      $k$ & $f_k$ [1/year] & 周期 $1/f_k$ [year] & $S_k$ \\ \hline
+      14 & 0.0820 & 12.2 & 302.6 \\
+      15 & 0.0879 & 11.4 & 905.3 \\
+      16 & 0.0938 & 10.7 & 468.6
+    \end{tabular}
+  \end{table}
+\end{enumerate}
+
+\section*{問題6（氷期―間氷期サイクルの解析）}
+Milankovitch 理論では、地球の気候変動における氷河期と間氷期の到来を、地球の公転軌道要素の周期的変化によって生じる日射量の変化と関係づけている．具体的には、公転軌道における楕円軌道の離心率、地軸傾斜、地軸の歳差運動の周期的変動に関連する数十万年から 100 万年周期の気候変動があるという（発表：1920 年代）．理論の発表後しばらくして、1970 年代より、海洋底のボーリング調査により採取されたサンプルに遺された微生物（有孔虫）化石の酸素同位体比\footnote{海水中の水（H$_2$O）は、酸素原子が $^{16}$O の軽い水と、$^{18}$O の重い水（存在比は小さい）とから構成されている．海水中を漂う石灰質有孔虫は海水を使って石灰質の殻を作り、その殻には水温が低いほど、重い海水が多く取り込まれるので、酸素同位体比 $^{18}$O/$^{16}$O は氷期に大きく、間氷期に小さくなる．}から気候変動の周期が測定されるようになり、Milankovitch 理論を支持する結果が報告されるようになってきた．（詳細は、文献やインターネットなどで調べよ．）
+
+KLUMS 上の指定された場所（演習期間中に指定する．）からデータ（元のデータは SPECMAP-Stack のものを使用）をダウンロードして、下記の設問に答えよ．
+\begin{enumerate}[label=(\alph*)]
+  \item 横軸を時間 [ka BP]\footnote{$t$ ka BP は、現在から $t \times 1000$ 年前を意味する．}として、酸素同位体比 ($\delta^{18}\mathrm{O}$) [‰] の時系列を図示せよ．
+
+  データは 0 ka BP から 782 ka BP まで 2 ka 間隔の 392 点である．時系列を図\ref{fig:work6a}に示す．$\delta^{18}$O は大きく増減を繰り返している．特に約 430 ka BP より新しい期間では，時間の進む向き（図の右から左）に見ると，ゆっくり増えたあと急に減る大きな変動が，およそ 10 万年の間隔で現れている．その上に，より短い周期の小さな変動が重なっている．
+
+  \begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\linewidth,bb=0 0 648 216]{FastFourierTransform/work6/fig6a.png}
+    \caption{問題6(a)：酸素同位体比 $\delta^{18}$O の時系列（0〜782 ka BP）．}
+    \label{fig:work6a}
+  \end{figure}
+
+  \item データ長が $2^K$（$K$ は整数）になるようにデータを切り詰めて、そのデータからパワースペクトル密度を求め結果を図示せよ．［窓関数は、問題４ (d) で答えたものを用いよ．］
+
+  $2^K\le392$ を満たす最大の $K=8$ をとり，$N=256$ 点（512 ka 分）を用いた．標本化周期は $\tau=2$ ka，周波数の刻みは $\Delta f = 1/(N\tau) = 1/512 \approx 0.00195$ /ka である．Hann 窓を掛け，式 (\ref{eq:psd}) でパワースペクトル密度を求めた（コード\ref{lst:w6}）．先頭（0〜510 ka BP）から切り出した場合の結果を図\ref{fig:work6b}に示す．
+  \begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.9\linewidth,bb=0 0 576 288]{FastFourierTransform/work6/fig6b.png}
+    \caption{問題6(b)：0〜510 ka BP（$N=256$，Hann 窓）のパワースペクトル密度（片対数）．灰色の範囲（$k\le3$）は長期トレンドの影響として無視した範囲．赤の破線は (c) で選んだ 3 つの極大．}
+    \label{fig:work6b}
+  \end{figure}
+\lstinputlisting[language=Python, caption={問題6のコード}, label=lst:w6]{FastFourierTransform/work6/work6.py}
+
+  \item パワースペクトル密度に現れる顕著な極大の周波数から、楕円軌道の離心率、地軸傾斜、および地軸の歳差運動に関連するとされる 3 つの代表的な周期を千年単位で推定せよ．ただし、時系列には長期的なトレンド（観測期間全体にわたる緩やかな増加・減少傾向）が含まれているため、周波数が 0 付近に現れるスペクトルの極大は無視すること．
+
+  また、データ長を $2^K$ とする際の窓の開始点を変えて、推定される周期が変化するかどうかを確認せよ．周期が変化する場合には、3～5 個程度の異なる開始点について周期を求め、その平均値を最終的な推定値として答えよ．
+
+  周波数 0 付近の極大を無視するため，$k\ge4$（$f\ge0.0078$ /ka，周期 128 ka 以下）の極大のうち $S_k$ の大きい 3 つを選び，周期 $N\tau/k$ を求めた．窓の開始点は，0 ka BP からデータの末尾までの範囲で等間隔に 5 つとった．5 つの場合のパワースペクトル密度を図\ref{fig:work6c}に示す．
+
+  出力結果（左から，開始時刻，終了時刻，選んだ $k$，周期 [ka]．最後の行は平均）：\\
+  \texttt{392 256 2.0 0.001953125}\\
+  \texttt{0.0 510.0 [5, 12, 22] [102.4 42.66666667 23.27272727]}\\
+  \texttt{68.0 578.0 [5, 12, 22] [102.4 42.66666667 23.27272727]}\\
+  \texttt{136.0 646.0 [6, 12, 21] [85.33333333 42.66666667 24.38095238]}\\
+  \texttt{204.0 714.0 [5, 12, 21] [102.4 42.66666667 24.38095238]}\\
+  \texttt{272.0 782.0 [5, 13, 22] [102.4 39.38461538 23.27272727]}\\
+  \texttt{[98.98666667 42.01025641 23.71601732]}
+
+  \begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.9\linewidth,bb=0 0 576 288]{FastFourierTransform/work6/fig6c.png}
+    \caption{問題6(c)：窓の開始点を変えたときのパワースペクトル密度（$N=256$，Hann 窓）．}
+    \label{fig:work6c}
+  \end{figure}
+
+  \begin{table}[htbp]
+    \centering
+    \caption{問題6(c)：窓の開始点ごとに推定した周期 [ka]．}
+    \label{tab:p6}
+    \begin{tabular}{c|c|c|c}
+      窓の範囲 [ka BP] & 離心率 & 地軸傾斜 & 歳差運動 \\ \hline
+      0--510   & 102.4 & 42.7 & 23.3 \\
+      68--578  & 102.4 & 42.7 & 23.3 \\
+      136--646 & 85.3  & 42.7 & 24.4 \\
+      204--714 & 102.4 & 42.7 & 24.4 \\
+      272--782 & 102.4 & 39.4 & 23.3 \\ \hline
+      平均     & 99.0  & 42.0 & 23.7
+    \end{tabular}
+  \end{table}
+
+  開始点を変えると，選ばれる格子点が隣の $k$ に移ることがあり，推定される周期は変化した（表\ref{tab:p6}）．5 つの開始点の平均をとり，周期は長いほうから
+  \[
+    \text{約 99 ka（離心率）},\qquad \text{約 42 ka（地軸傾斜）},\qquad \text{約 24 ka（歳差運動）}
+  \]
+  と推定した．
+\end{enumerate}
+
+\clearpage
+\section{考察・議論}
+問題1では，不連続点をもつ A でははみ出しが $M$ によらず約 $0.089$ 残り，連続な B では最大誤差が $1/M$ に比例して減った．B の最大誤差がとがった点 $t=\pm1$ で生じることは，次のように確かめられる．$t=1$ では $\cos(\pi k)=(-1)^k$ より各項の符号がそろい，$\frac{1}{4k^2-1} = \frac{1}{2}\left(\frac{1}{2k-1}-\frac{1}{2k+1}\right)$ を用いると
+\[
+  x_M(1) - x(1) = \frac{2}{\pi} - \frac{4}{\pi}\sum_{k=1}^{M}\frac{1}{4k^2-1} = \frac{2}{\pi(2M+1)}
+\]
+となる．表\ref{tab:p1c}の数値はこの値と 3 桁以上一致したので，最大誤差は確かに $t=\pm1$ で生じている．B は連続だが微分が不連続なので，係数が $1/k^2$ で減り，誤差は $1/M$ に比例する．A は関数自体が不連続なので係数が $1/k$ でしか減らず，不連続点の近くでは収束しない．関数の滑らかさが係数の減り方と収束の速さを決めていると考えられる．
+
+問題2では，自作 FFT の誤差は $10^{-16}$ のオーダーであり，倍精度の丸め誤差の程度に収まった．アルゴリズムとしての誤りはなく，FFT は正しく実装できていると判断した．$N=8$ では Step が 3 回しかないが，$N$ を大きくすると丸め誤差が蓄積する回数も増える．ただし FFT では各 $X_k$ に対して積と和が $\log_2 N$ 段しか重ならないので，誤差の増え方はゆるやかだと考えられる．
+
+問題3では，ナイキスト周波数 $f_c=5$ を超える成分（(iii) の $5.477$）だけが $4.523$ に折り返された．(ii) の $4.629$ はナイキスト周波数に近いが，下回っているので正しい位置に現れた．エイリアシングを防ぐには，標本化の前に $f_c$ 以上の成分を取り除くか，標本化周期を短くして $f_c$ を上げる必要がある．また，(i) でもピークの高さは線スペクトルのパワーより低く，周りの点に広がっていた．これは周波数 $0.5$ などが格子点 $f_k = k\Delta f$ に一致しない（$0.5/\Delta f = 12.8$）ために生じる漏れであり，エイリアシングとは別の原因による．
+
+問題4では，$N_c$ は $\delta$ に反比例した．これは，周波数分解能 $\Delta f = 1/(N\tau)$ がデータの時間長 $N\tau$ に反比例することから説明できる．2 つの周波数の差 $2\delta$ を区別するには，観測時間をうなりの周期 $1/(2\delta)$ の数倍にとる必要がある．実際，$N_c\tau$ は矩形窓でうなりの周期の約 2 倍，Parzen 窓と Hann 窓で約 4 倍であった．窓関数の選び方には，メインローブの幅（分解能）とサイドローブの高さ（漏れ）のトレードオフがある．本実験の (d) では，データ長に余裕があれば漏れの小さい Hann 窓のほうが周波数とパワーの両方を正しく推定できると判断した．
+
+問題5では，周期は約 11 年と求まった．これは，太陽活動の平均約 11 年の周期（シュワーベ周期）とよく一致する．ただし周波数の刻み $\Delta f\approx0.00586$ /year のため，11 年付近の格子点の周期は 12.2，11.4，10.7 年と 1 年近く離れている．したがって推定値には $\pm0.5$ 年程度のあいまいさがある．表\ref{tab:p5}では $S_{16} > S_{14}$ なので，真のピークは 11.4 年よりやや短い側にあると考えられるが，四捨五入した値は 11 年で変わらない．$K=12$ の 4096 点にはデータが足りないので，分解能をこれ以上上げることはできない．
+
+また，平均値を引かずに同じ計算をすると，$f>0$ での最大は $k=1$（周期 170.7 年，$S_1\approx1970$）になり，11 年のピーク（$S_{15}\approx905$）の 2 倍以上になった．しかしこれは，データ長と同じ 170.7 年の周期の変動ではなく，直流成分が Hann 窓のメインローブ（半幅 $2\Delta f$）を通じて $k=1$ に漏れ出したものである．実際，平均値を引くと $S_1$ は約 100 まで下がり，$k\ge2$ の値はほとんど変わらなかった．「$f>0$ の最大」から周期を読み取るには，平均値を除く前処理が必要である．なお，$k=2$（周期約 85 年）にも 11 年のピークの約半分（$S_2\approx476$）のピークが現れた．11 年周期の振幅は 9〜10 周期程度の時間尺度でゆっくり変動することが知られており（グライスベルグ周期），これに対応する可能性がある．しかし 170.7 年のデータに対して 2 周期分にすぎないので，本解析だけからこの周期を定量的に議論することはできない．矩形窓でも計算したところ，最大は同じく $k=15$ であり，11 年のピークは窓関数の選び方に影響されないほど強く孤立していた．
+
+問題6で得た約 99 ka，42 ka，24 ka は，Hays らが海底堆積物の酸素同位体比などから報告した約 100 ka，42 ka，23 ka の 3 つのピークとよく一致した．同じ文献によると，42 ka の成分は地軸傾斜の周期と一致し，23 ka の成分は歳差運動の約 23 ka と 19 ka の周期と一致する．本実験でも，5 つの開始点のうち 4 つで，4 番目に大きい極大が $k=27$（周期 19.0 ka）に現れた．これは歳差運動のもう一つの周期に対応すると考えられる．
+
+一方で，推定の精度には限界がある．$\Delta f = 1/512$ /ka なので，100 ka 付近の格子点は $k=5$（102.4 ka）と $k=6$（85.3 ka）しかなく，その間の周期は表せない．開始点によって離心率の周期が 102.4 ka と 85.3 ka の間で切り替わったのは，真のピークがこれらの格子点の間にあるためと考えられる．5 つの開始点の平均をとることで，この格子の粗さによる偏りをある程度ならすことができた．ただし，5 つの窓は互いに大きく重なっているので，独立な 5 回の推定ではない．また，本データでは平均値を引いていないため，直流成分と長期トレンドが $k\le3$ に現れた．Hann 窓のメインローブの半幅は $2\Delta f$ なので，これらの影響は $k=4$ 付近まで及びうる．100 ka の成分（$k=5$）はその近くにあるので，離心率の周期の推定は他の 2 つより不確かだと考えられる．
+
+\section{結論}
+問題1では，A（$x(t)=t-[t]$）のフーリエ係数を $a_0=1$，$a_k=0$，$b_k=-1/(\pi k)$，B（$x(t)=|\cos(\pi t/2)|$）を $a_k=(-1)^{k+1}4/\{\pi(4k^2-1)\}$，$b_k=0$ と求めた．不連続点をもつ A では，$M$ を大きくしても不連続点の近くに約 $0.089$ のはみ出しが残り（ギブズ現象），一様収束しなかった．連続な B では，最大誤差が $2/\{\pi(2M+1)\}$ と $1/M$ に比例して減り，一様収束した．
+
+問題2では，時間引き FFT を実装し，厳密解との最大誤差が $9.49\times10^{-16}$（$10^{-16}$ のオーダー）であることを確かめた．誤差の原因は倍精度の丸め誤差である．
+
+問題3では，ナイキスト周波数 $f_c=5$ を超える成分だけが折り返され，(iii) の周波数 $5.477$ の成分が $4.523$ に現れることを確かめた．
+
+問題4では，うなりの周波数が $2\delta$ であることを示した．2 つの線スペクトルを識別できる最小データ長 $N_c$ は $\delta$ に反比例し，$N_c\delta$ は矩形窓で $51.2$，Parzen 窓と Hann 窓で $102.4$ であった．識別に加えて周波数とパワーの推定まで考え，漏れの最も小さい Hann 窓を選んだ．
+
+問題5では，Hann 窓を用いて黒点相対数のパワースペクトル密度を求め，約 11 年の周期を得た．問題6では，酸素同位体比のパワースペクトル密度から，離心率，地軸傾斜，歳差運動に関連する周期をそれぞれ約 99 ka，42 ka，24 ka と推定した．どちらも既知の値とよく一致した．
+
+\section{参考文献}
+
+\begin{thebibliography}{9}
+\bibitem{text} 筒広樹, 高速フーリエ変換, 数理工学実験 (2026), 第4章.
+\bibitem{silso} SILSO World Data Center, Royal Observatory of Belgium, Brussels. The international sunspot number. International Sunspot Number Monthly Bulletin and online catalogue, \texttt{http://www.sidc.be/silso}.
+\bibitem{specmap} John D Imbrie, James D Hays, Douglas G Martinson, Andrew McIntyre, Alan C Mix, Joseph J Morley, Nicklas G Pisias, Warren L Prell, and Nicholas J Shackleton (1984). Stacked and smoothed oxygen-isotope record as a function of age in the SPECMAP time scale (SPECMAP-Stack). PANGAEA, \texttt{https://doi.org/10.1594/PANGAEA.56063}.
+\bibitem{hays} J. D. Hays, J. Imbrie, and N. J. Shackleton, Variations in the Earth's orbit: Pacemaker of the ice ages, Science, Vol.~194, No.~4270, pp.~1121--1132 (1976).
+\bibitem{petrovay} K. Petrovay, Solar cycle prediction, Living Reviews in Solar Physics, Vol.~17, Article 2 (2020). \texttt{https://doi.org/10.1007/s41116-020-0022-z}
+\end{thebibliography}
+\end{document}
